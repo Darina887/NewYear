@@ -1,0 +1,1 @@
+// Укажите HTTPS-адрес backend. Не размещайте здесь секреты.\nwindow.APP_API_URL = 'https://YOUR-BACKEND-DOMAIN';\n

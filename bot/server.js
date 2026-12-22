@@ -23,6 +23,16 @@ const supabase = SUPABASE_URL && SUPABASE_SERVICE_ROLE_KEY
 const ANSWERS = ['МОРОЗ','ШАРФ','ЧАСЫ','ВОКЗАЛ','СМОТРИТЕЛЬ','БИЛЕТ','ПОЕЗД','ПЕРРОН','ЧЕМОДАН','ФОНАРЬ','СЛЕД','ПЕРЧАТКИ','КОНВЕРТ','МАРКА','ПОЧТА','ЕЛКА','ЗВЕЗДА','КЛЮЧ','ЧЕРДАК','ДОЧЬ'];
 const norm = value => String(value || '').trim().toLocaleUpperCase('ru-RU').replace(/Ё/g, 'Е').replace(/[^А-Я]/g, '');
 
+function logDbError(context, error) {
+  console.error(`[Supabase:${context}]`, {
+    message: error?.message,
+    code: error?.code,
+    details: error?.details,
+    hint: error?.hint,
+    status: error?.status
+  });
+}
+
 function verifyMaxInitData(raw, token) {
   if (typeof raw !== 'string' || !raw || !token) throw new Error('MAX_INIT_DATA_REQUIRED');
   const params = new URLSearchParams(raw);
@@ -72,7 +82,10 @@ app.get('/api/leaderboard', requireDb, async (_req, res) => {
     .order('elapsed_ms', { ascending: true })
     .order('completed_at', { ascending: true })
     .limit(10);
-  if (error) return res.status(500).json({ error: 'LEADERBOARD_READ_FAILED' });
+  if (error) {
+    logDbError('leaderboard', error);
+    return res.status(500).json({ error: 'LEADERBOARD_READ_FAILED' });
+  }
   res.json({ items: data || [] });
 });
 
@@ -82,7 +95,10 @@ app.get('/api/stats', requireDb, async (_req, res) => {
     .select('platform,total_launches,unique_players,completed_sessions,average_elapsed_ms')
     .eq('platform', 'max')
     .maybeSingle();
-  if (error) return res.status(500).json({ error: 'STATS_READ_FAILED' });
+  if (error) {
+    logDbError('stats', error);
+    return res.status(500).json({ error: 'STATS_READ_FAILED' });
+  }
   res.json({
     totalLaunches: Number(data?.total_launches || 0),
     uniquePlayers: Number(data?.unique_players || 0),
@@ -103,7 +119,10 @@ app.post('/api/start', requireDb, requireAuth, async (req, res) => {
     })
     .select('id')
     .single();
-  if (error) return res.status(500).json({ error: 'SESSION_CREATE_FAILED' });
+  if (error) {
+    logDbError('start', error);
+    return res.status(500).json({ error: 'SESSION_CREATE_FAILED' });
+  }
   res.json({ sessionId: data.id });
 });
 
@@ -119,6 +138,7 @@ app.post('/api/answer', requireDb, requireAuth, async (req, res) => {
     .eq('platform', 'max')
     .eq('platform_user_id', req.player.userId)
     .maybeSingle();
+  if (error) logDbError('answer_read', error);
   if (error || !session) return res.status(404).json({ error: 'SESSION_NOT_FOUND' });
   if (session.status !== 'in_progress') return res.status(409).json({ error: 'SESSION_COMPLETED' });
   if (questionIndex !== session.answers_count || norm(answer) !== ANSWERS[questionIndex]) {
@@ -132,6 +152,7 @@ app.post('/api/answer', requireDb, requireAuth, async (req, res) => {
     .eq('status', 'in_progress')
     .select('answers_count')
     .maybeSingle();
+  if (updateError) logDbError('answer_update', updateError);
   if (updateError) return res.status(500).json({ error: 'ANSWER_SAVE_FAILED' });
   if (!updated) return res.status(409).json({ error: 'ANSWER_ALREADY_RECORDED' });
   res.json({ accepted: true, answersCount: updated.answers_count });
@@ -147,6 +168,7 @@ app.post('/api/finish', requireDb, requireAuth, async (req, res) => {
     .eq('platform', 'max')
     .eq('platform_user_id', req.player.userId)
     .maybeSingle();
+  if (error) logDbError('finish_read', error);
   if (error || !session) return res.status(404).json({ error: 'SESSION_NOT_FOUND' });
   if (session.answers_count !== 20) return res.status(400).json({ error: 'GAME_NOT_COMPLETED' });
   if (session.status !== 'in_progress') return res.status(409).json({ error: 'SESSION_COMPLETED' });
@@ -160,6 +182,7 @@ app.post('/api/finish', requireDb, requireAuth, async (req, res) => {
     .eq('status', 'in_progress')
     .select('id')
     .maybeSingle();
+  if (finishError) logDbError('finish_update', finishError);
   if (finishError) return res.status(500).json({ error: 'SESSION_FINISH_FAILED' });
   if (!finished) return res.status(409).json({ error: 'SESSION_ALREADY_FINISHED' });
 
@@ -169,6 +192,7 @@ app.post('/api/finish', requireDb, requireAuth, async (req, res) => {
     .eq('platform', 'max')
     .eq('platform_user_id', req.player.userId)
     .maybeSingle();
+  if (previousError) logDbError('score_lookup', previousError);
   if (previousError) return res.status(500).json({ error: 'SCORE_LOOKUP_FAILED' });
 
   let savedBest = false;
@@ -183,6 +207,7 @@ app.post('/api/finish', requireDb, requireAuth, async (req, res) => {
         completed_at: completedAt.toISOString(),
         updated_at: completedAt.toISOString()
       }, { onConflict: 'platform,platform_user_id' });
+    if (scoreError) logDbError('score_save', scoreError);
     if (scoreError) return res.status(500).json({ error: 'SCORE_SAVE_FAILED' });
     savedBest = true;
   }
@@ -193,6 +218,7 @@ app.post('/api/finish', requireDb, requireAuth, async (req, res) => {
     .eq('platform', 'max')
     .order('elapsed_ms', { ascending: true })
     .order('completed_at', { ascending: true });
+  if (rankError) logDbError('rank_lookup', rankError);
   if (rankError) return res.status(500).json({ error: 'RANK_LOOKUP_FAILED' });
   const rank = (rows || []).findIndex(row => row.platform_user_id === req.player.userId) + 1;
   res.json({ saved: true, savedBest, durationMs: elapsedMs, rank: rank || null });
